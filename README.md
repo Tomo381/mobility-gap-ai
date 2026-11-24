@@ -92,12 +92,14 @@ $$\text{MGS} = \text{高齢者人口} \times \left(\frac{d_{\text{bus}}}{400\tex
    ```bash
    pip install -r requirements.txt
    ```
-3. 簡易Webサーバーを起動:
-   ```bash
-   python -m http.server 8000
-   ```
-4. ブラウザでアクセス:
-   [http://localhost:8000](http://localhost:8000)
+ 3. APIサーバーを起動（ダッシュボードも同じサーバーが配信します）:
+    ```bash
+    python -m uvicorn server.app:app --reload --port 8000
+    ```
+ 4. ブラウザでアクセス:
+    [http://localhost:8000](http://localhost:8000)
+
+ > デマンド交通シミュレーター（Phase 5）は `/api/propose-route` と `/api/evaluate-route` を使用します。`python -m http.server` ではAPIが動かないため、上記の uvicorn 起動が必要です。LLM提言を有効にする場合は `.env.example` を参考に `LLM_API_KEY` と `LLM_BASE_URL` を環境変数へ設定してください（未設定時は定型文で動作します）。
 
 ---
 
@@ -109,7 +111,15 @@ mobility-gap-ai/
 ├── index.html                   # 分析結果可視化Webダッシュボード (Leaflet Canvasレンダリング対応)
 ├── README.md                    # 本ドキュメント
 ├── requirements.txt             # Python依存パッケージ定義
-├── .gitignore                   # 除外設定
+├── .env.example                  # LLM接続用環境変数のサンプル
+├── config/
+│   └── demand_sim.json           # デマンド交通シミュレーション前提値
+├── simulation/                   # 需要候補抽出・経路最適化・効果計算・LLM提言
+├── server/
+│   └── app.py                    # FastAPI ダッシュボード配信・シミュレーションAPI
+├── tests/
+│   └── test_impact.py            # 効果計算の単体テスト
+├── .gitignore                    # 除外設定
 ├── script/
 │   ├── process_phase4_poi.py    # 医療・商業施設POI高速空間インデックス・メッシュ統合スクリプト
 │   ├── fetch_aichi_commercial.py# OpenStreetMap Overpass API商業施設取得スクリプト
@@ -117,6 +127,7 @@ mobility-gap-ai/
 │   ├── convert_geojson.py       # GTFSデータ変換スクリプト
 │   └── test_gtfs_matching.py    # GTFSマッチング検証スクリプト
 └── data/
+    ├── demand_sim_areas.json     # シミュレーション対象地域定義（奥三河）
     ├── aichi_medical_facilities.geojson # 愛知県全域 医療機関GeoJSON (9,607件: 病院・クリニック・歯科)
     ├── aichi_medical_facilities.csv     # 愛知県全域 医療機関CSV
     ├── aichi_commercial_facilities.geojson # 愛知県全域 商業施設GeoJSON (1,516件: スーパー・ドラッグストア)
@@ -141,14 +152,21 @@ mobility-gap-ai/
 * **Phase 1 (完了)**: 愛知県全域へのデータ拡充（バス9,121箇所、鉄道774駅、500mメッシュ12,336件）、MGS計算・5段階可視化ダッシュボード
 * **Phase 2 (完了: Step 1)**: 鉄道運行本数・ダイヤ頻度（$F_{\text{train}}$）の指標統合
 * **Phase 3 (完了: Step 2)**: 主要バス事業者のGTFS実ダイヤ統合およびバス運行頻度（$F_{\text{bus}}$）の指標統合
-* **Phase 4 (今回完了)**: **医療機関（9,607件）・商業施設（1,516件）POIデータの統合と生活アクセス（通院・買い物困難）診断**
-* **Phase 5**: AI提言機能（LLMによる地域改善レポート生成）
-* **Phase 6**: オンデマンド交通最適巡回ルートシミュレーション
+* **Phase 4 (完了)**: **医療機関（9,607件）・商業施設（1,516件）POIデータの統合と生活アクセス（通院・買い物困難）診断**
+* **Phase 5 (今回完了)**: デマンド交通シミュレーター（奥三河デモ／AIルート提案・地図描画ルートの効果評価・LLM提言）
+* **Phase 6**: 実道路ネットワーク（OSRM等）と本格VRP（OR-Tools）によるルート精度向上
 
 ---
 
 ## 📜 更新履歴 (Changelog)
 
+* **2026-11-24 (v1.6.0)**:
+  * **デマンド交通シミュレーター（Phase 5）の実装**:
+    * 奥三河（設楽・東栄・豊根）をデモ対象とし、需要拠点の自動抽出・最近傍＋2-optによるルート提案・MGS削減量／カバー高齢者／運行効率の試算を追加。
+    * 地図上での拠点指定・ルート描画・ドラッグ編集と、カバー mesh のハイライト表示を実装。
+    * FastAPI サーバー（`/api/propose-route`, `/api/evaluate-route`）を追加し、ダッシュボードも同一サーバーで配信するよう変更。
+    * LLM 提言は環境変数設定時に生成、未設定時は定型文でフォールバック。APIキーをブラウザへ送出しない構成。
+    * 効果計算の単体テスト（3件）を追加。
 * **2026-11-19 (v1.5.2)**:
   * **スマホ閲覧時のヘッダーバー固定化 ＆ 凡例・マップ操作性（モバイルUX）の全面刷新**:
     * **ヘッダーバーの常時固定化（`position: fixed` ＆ `100dvh`）**: ブラウザのアドレスバー伸縮や縦スクロールバウンスによってヘッダーが画面外に消えてしまう問題を完全に解消。

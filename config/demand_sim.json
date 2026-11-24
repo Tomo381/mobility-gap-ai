@@ -1,0 +1,20 @@
+{
+  "demand_frequency_penalty": 1.1,
+  "route_buffer_m": 400,
+  "vehicle_capacity": 15,
+  "speed_kmh": 25.0,
+  "dwell_minutes": 3,
+  "max_stops": 20,
+  "max_route_minutes": 180,
+  "service_start_hour": 9,
+  "service_end_hour": 16,
+  "assumed_daily_ride_rate": 0.04,
+  "candidate_min_gap_level": 3,
+  "candidate_grid_deg": 0.01,
+  "max_candidates": 24,
+  "candidate_radius_m": 12000,
+  "anchor_snap_radius_m": 1500,
+  "llm_model": "gpt-4o-mini",
+  "llm_base_url": "",
+  "llm_timeout_seconds": 20
+}
