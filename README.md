@@ -118,7 +118,9 @@ mobility-gap-ai/
 ├── server/
 │   └── app.py                    # FastAPI ダッシュボード配信・シミュレーションAPI
 ├── tests/
-│   └── test_impact.py            # 効果計算の単体テスト
+│   ├── test_impact.py            # 効果計算の単体テスト
+│   ├── test_simulation.py        # 道路網・VRP・提言パイプラインの単体テスト
+│   └── test_server.py            # FastAPI エンドポイントの単体テスト
 ├── .gitignore                    # 除外設定
 ├── script/
 │   ├── process_phase4_poi.py    # 医療・商業施設POI高速空間インデックス・メッシュ統合スクリプト
@@ -127,7 +129,7 @@ mobility-gap-ai/
 │   ├── convert_geojson.py       # GTFSデータ変換スクリプト
 │   └── test_gtfs_matching.py    # GTFSマッチング検証スクリプト
 └── data/
-    ├── demand_sim_areas.json     # シミュレーション対象地域定義（奥三河）
+    ├── demand_sim_areas.json     # シミュレーション対象地域定義（奥三河・知多半島南部・渥美半島・豊田山間部・新城）
     ├── aichi_medical_facilities.geojson # 愛知県全域 医療機関GeoJSON (9,607件: 病院・クリニック・歯科)
     ├── aichi_medical_facilities.csv     # 愛知県全域 医療機関CSV
     ├── aichi_commercial_facilities.geojson # 愛知県全域 商業施設GeoJSON (1,516件: スーパー・ドラッグストア)
@@ -153,13 +155,20 @@ mobility-gap-ai/
 * **Phase 2 (完了: Step 1)**: 鉄道運行本数・ダイヤ頻度（$F_{\text{train}}$）の指標統合
 * **Phase 3 (完了: Step 2)**: 主要バス事業者のGTFS実ダイヤ統合およびバス運行頻度（$F_{\text{bus}}$）の指標統合
 * **Phase 4 (完了)**: **医療機関（9,607件）・商業施設（1,516件）POIデータの統合と生活アクセス（通院・買い物困難）診断**
-* **Phase 5 (今回完了)**: デマンド交通シミュレーター（奥三河デモ／AIルート提案・地図描画ルートの効果評価・LLM提言）
-* **Phase 6**: 実道路ネットワーク（OSRM等）と本格VRP（OR-Tools）によるルート精度向上
+* **Phase 5 (完了)**: デマンド交通シミュレーター（奥三河デモ／AIルート提案・地図描画ルートの効果評価・LLM提言）
+* **Phase 6 (今回完了)**: **実道路ネットワーク（OSRM）と本格VRP（OR-Tools）による複数系統ルート最適化・対象地域拡大**
 
 ---
 
 ## 📜 更新履歴 (Changelog)
 
+* **2026-12-10 (v1.7.0)**:
+  * **実道路ネットワーク（OSRM）＆ 本格VRP（OR-Tools）統合（Phase 6完了）**:
+    * [simulation/routing.py](simulation/routing.py) を追加し、OSRM `/table`（実道路距離・所要時間行列）と `/route`（実道路ポリライン描画）を統合。オフライン時は迂回係数付き概算へ自動フォールバック。
+    * [simulation/optimizer.py](simulation/optimizer.py) を Google OR-Tools による複数車両 CVRP（車両定員・最大運行時間・需要スコア重み付きスキップ制約）へ刷新。
+    * 対象地域を奥三河に加え、知多半島南部・渥美半島・豊田市山間部・新城市の5地域へ拡大（地域選択時の自動ズーム対応）。
+    * ダッシュボード（`index.html`）に「閲覧のみ／拠点指定／ルート描画」モード切替、実道路網（OSRM）ON/OFF、最大車両数設定、複数便カラー表示、ドラッグ可能なマーカー編集を実装。
+    * `impact.py` の買い物・通院困難改善カウントおよび非カバーメッシュ丸め誤差の不具合を修正し、単体テストを20件へ拡充。
 * **2026-11-24 (v1.6.0)**:
   * **デマンド交通シミュレーター（Phase 5）の実装**:
     * 奥三河（設楽・東栄・豊根）をデモ対象とし、需要拠点の自動抽出・最近傍＋2-optによるルート提案・MGS削減量／カバー高齢者／運行効率の試算を追加。

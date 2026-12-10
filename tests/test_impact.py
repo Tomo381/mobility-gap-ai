@@ -67,6 +67,48 @@ class ImpactTests(unittest.TestCase):
         large = evaluate_route(features, coords, dict(CONFIG, vehicle_capacity=40))
         self.assertGreater(small["vehicles_required"], large["vehicles_required"])
 
+    def test_uncovered_rounded_gap_score_not_falsely_improved(self):
+        feat = make_feature(35.0, 137.0, elderly=100)
+        feat["properties"]["bus_penalty"] = 1.0005
+        feat["properties"]["station_penalty"] = 1.0
+        feat["properties"]["gap_score"] = 100.1  # round(100 * 1.0005 * 1.0, 1)
+        result = evaluate_route([feat], [[35.5, 137.5], [35.5, 137.6]], CONFIG)
+        self.assertEqual(result["covered_meshes"], 0)
+        self.assertEqual(result["improved_meshes"], 0)
+        self.assertEqual(result["mgs_reduction"], 0.0)
+
+    def test_covered_shopping_and_medical_desert_counted(self):
+        feat = make_feature(35.0, 137.0, elderly=80)
+        feat["properties"]["is_shopping_desert"] = True
+        feat["properties"]["d_supermarket"] = 2500
+        feat["properties"]["is_medical_desert"] = True
+        feat["properties"]["d_med"] = 3200
+        result = evaluate_route([feat], [[35.0, 136.99], [35.0, 137.01]], CONFIG)
+        self.assertEqual(result["shopping_relieved_meshes"], 1)
+        self.assertEqual(result["medical_relieved_meshes"], 1)
+
+    def test_better_existing_bus_penalty_not_degraded_or_counted_improved(self):
+        feat = make_feature(35.0, 137.0, elderly=100)
+        feat["properties"]["bus_penalty"] = 0.2
+        feat["properties"]["station_penalty"] = 1.0
+        feat["properties"]["gap_score"] = 20.0
+        # Route passes ~222m north of mesh center -> candidate penalty ~(222/400)*1.1 = 0.61 > 0.2
+        result = evaluate_route([feat], [[35.002, 136.99], [35.002, 137.01]], CONFIG)
+        self.assertEqual(result["covered_meshes"], 1)
+        self.assertEqual(result["improved_meshes"], 0)
+        self.assertEqual(result["mgs_reduction"], 0.0)
+
+    def test_evaluate_route_multi_route_union(self):
+        f1 = make_feature(35.0, 137.0, elderly=100)
+        f2 = make_feature(35.2, 137.2, elderly=120)
+        r1 = [[35.0, 136.99], [35.0, 137.01]]
+        r2 = [[35.2, 137.19], [35.2, 137.21]]
+        result = evaluate_route([f1, f2], r1, CONFIG, routes=[r1, r2])
+        self.assertEqual(result["route_count"], 2)
+        self.assertEqual(result["covered_meshes"], 2)
+        self.assertEqual(result["covered_elderly"], 220)
+        self.assertGreater(result["mgs_reduction"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

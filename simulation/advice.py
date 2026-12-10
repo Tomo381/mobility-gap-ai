@@ -10,25 +10,39 @@ def _fallback_advice(metrics, area_name, config):
     priority = [item["mesh_code"] for item in top if item.get("mesh_code")]
     priority_text = "、".join(priority) if priority else "なし"
     buffer_m = int(float(config.get("route_buffer_m", 400)))
+    route_count = int(metrics.get("route_count", 1) or 1)
+    routing_source = metrics.get("routing_source", "fallback")
+    route_label = f"{route_count}系統の提案ルート" if route_count > 1 else "提案ルート"
     summary = (
-        f"{area_name}の提案ルートは、ルートから{buffer_m}m以内に"
+        f"{area_name}の{route_label}は、ルートから{buffer_m}m以内に"
         f"高齢者{metrics['covered_elderly']:,}人（{metrics['covered_meshes']:,}メッシュ）をカバーし、"
         f"地域全体のMGSを{metrics['mgs_reduction']:,.1f}（{metrics['mgs_reduction_pct']:.1f}%）削減する試算です。"
     )
     recommendations = [
         f"最優先で改善効果が大きいメッシュは {priority_text} です。ここを最初の乗降ポイントに設定してください。",
         f"想定乗客は1日あたり約{metrics['estimated_passengers']:.1f}人、必要車両は{metrics['vehicles_required']}台です。",
-        f"ルート全長{metrics['route_distance_km']:.1f}km、所要{metrics['route_duration_min']:.0f}分のため、"
+        f"総延長{metrics['route_distance_km']:.1f}km、延べ所要{metrics['route_duration_min']:.0f}分（{route_count}系統）のため、"
         f"1便あたりの運用時間内に収まるかを実車走行で確認してください。"
     ]
-    caveats = [
-        "現状の距離は直線距離に基づく概算です。実路面の道路・坂道・渋滞を反映すると効果は小さくなる場合があります。",
-        "乗車率は高齢者人口からの仮定値です。実際の需要調査や予約データで置き換えてください。"
-    ]
+    if routing_source == "osrm":
+        caveats = [
+            "実道路ネットワーク（OSRM）に基づく走行距離・時間を用いていますが、山間部の急坂や冬季規制・予約待機の遅延は現場確認が必要です。",
+            "乗車率は高齢者人口からの仮定値です。実際の需要調査や予約データで置き換えてください。"
+        ]
+    else:
+        caveats = [
+            "実道路API未接続のため迂回係数を掛けた概算距離です。実路面の道路・坂道・渋滞を反映すると所要時間が変動する場合があります。",
+            "乗車率は高齢者人口からの仮定値です。実際の需要調査や予約データで置き換えてください。"
+        ]
     if metrics.get("shopping_relieved_meshes", 0) > 0:
         recommendations.append(
             f"買い物アクセス改善が見込まれるメッシュが{metrics['shopping_relieved_meshes']}件あります。"
             "スーパーとの送迎を組み合わせると効果が高まります。"
+        )
+    if metrics.get("medical_relieved_meshes", 0) > 0:
+        recommendations.append(
+            f"通院アクセス改善が見込まれるメッシュが{metrics['medical_relieved_meshes']}件あります。"
+            "午前診療の時間帯に合わせたダイヤ設定を検討してください。"
         )
     return {
         "source": "fallback",

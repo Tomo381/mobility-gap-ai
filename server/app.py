@@ -10,6 +10,7 @@ from simulation.advice import generate_advice
 from simulation.candidates import auto_anchors, build_candidates, filter_features_by_bbox, load_mesh_features, load_pois, snap_anchor
 from simulation.impact import evaluate_route
 from simulation.optimizer import propose_route
+from simulation.routing import build_road_geometry
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -97,7 +98,19 @@ def api_propose_route(request: ProposeRequest):
     proposal = propose_route(candidates, anchors, config_values)
     if proposal is None:
         raise HTTPException(status_code=400, detail="ルートを提案できませんでした。拠点を指定してください。")
-    metrics = evaluate_route(features, proposal["coords"], config_values)
+    route_coords = [route["coords"] for route in proposal.get("routes", [])] or [proposal["coords"]]
+    metrics = evaluate_route(
+        features,
+        proposal["coords"],
+        config_values,
+        routes=route_coords,
+        road_metrics={
+            "distance_km": proposal["distance_km"],
+            "duration_min": proposal["duration_min"],
+            "routing_source": proposal.get("routing_source", "fallback"),
+            "solver": proposal.get("solver", "heuristic_fallback"),
+        },
+    )
     advice = generate_advice(metrics, area["name"], config_values)
     return {
         "area": area,
@@ -113,14 +126,31 @@ def api_propose_route(request: ProposeRequest):
 def api_evaluate_route(request: EvaluateRequest):
     area = get_area(request.area)
     config_values = merged_config(request.constraints)
-    coords = [[point.lat, point.lon] for point in request.route]
-    if not coords:
+    waypoints = [[point.lat, point.lon] for point in request.route]
+    if not waypoints:
         raise HTTPException(status_code=400, detail="ルート座標が空です。")
-    metrics = evaluate_route(area_features(area), coords, config_values)
+    geom = build_road_geometry(waypoints, config_values)
+    dwell_min = float(config_values.get("dwell_minutes", 3))
+    mid_stops = max(0, len(waypoints) - 2)
+    duration_min = round(geom["duration_s"] / 60.0 + dwell_min * mid_stops, 1)
+    distance_km = round(geom["distance_m"] / 1000.0, 2)
+    metrics = evaluate_route(
+        area_features(area),
+        geom["coords"],
+        config_values,
+        road_metrics={
+            "distance_km": distance_km,
+            "duration_min": duration_min,
+            "routing_source": geom["source"],
+            "solver": "manual",
+        },
+    )
     advice = generate_advice(metrics, area["name"], config_values)
     return {
         "area": area,
-        "route": coords,
+        "waypoints": waypoints,
+        "route": geom["coords"],
+        "routing_source": geom["source"],
         "metrics": metrics,
         "advice": advice
     }

@@ -10,13 +10,15 @@ def _number(value, default=0.0):
         return default
 
 
-def evaluate_route(features, coords, config):
+def evaluate_route(features, coords, config, routes=None, road_metrics=None):
     buffer_m = float(config.get("route_buffer_m", 400))
     demand_penalty = float(config.get("demand_frequency_penalty", 1.1))
     ride_rate = float(config.get("assumed_daily_ride_rate", 0.04))
-    capacity = int(config.get("vehicle_capacity", 15))
+    capacity = max(1, int(config.get("vehicle_capacity", 15)))
     speed = float(config.get("speed_kmh", 25.0))
     dwell = float(config.get("dwell_minutes", 3))
+
+    route_list = [r for r in (routes or [coords]) if r]
 
     before_total = 0.0
     after_total = 0.0
@@ -37,11 +39,17 @@ def evaluate_route(features, coords, config):
         station_penalty = _number(props.get("station_penalty"), (d_station / 800.0) * _number(props.get("station_freq_penalty"), 2.0))
         old_gap = _number(props.get("gap_score"), elderly * bus_penalty * station_penalty)
 
-        d_route = min_distance_to_route(mesh_center(feature), coords)
+        center = mesh_center(feature)
+        d_route = min((min_distance_to_route(center, r) for r in route_list), default=float("inf"))
         covered = d_route <= buffer_m
-        new_bus_penalty = min(bus_penalty, (d_route / 400.0) * demand_penalty) if covered else bus_penalty
-        new_gap = elderly * new_bus_penalty * station_penalty
-        improvement = max(0.0, old_gap - new_gap)
+        candidate_penalty = (d_route / 400.0) * demand_penalty
+        if covered and candidate_penalty + 1e-9 < bus_penalty:
+            new_bus_penalty = candidate_penalty
+            new_gap = round(elderly * new_bus_penalty * station_penalty, 1)
+        else:
+            new_bus_penalty = bus_penalty
+            new_gap = old_gap
+        improvement = max(0.0, round(old_gap - new_gap, 1))
 
         before_total += old_gap
         after_total += new_gap
@@ -51,9 +59,15 @@ def evaluate_route(features, coords, config):
             covered_codes.append(str(props.get("mesh_code") or ""))
         if improvement > 0:
             improved_meshes += 1
-        if covered and props.get("is_shopping_desert") and _number(props.get("d_supermarket"), 9999) <= 1000:
+        is_shopping_desert = props.get("is_shopping_desert")
+        if is_shopping_desert is None:
+            is_shopping_desert = _number(props.get("d_supermarket"), 0) >= 1000
+        if covered and is_shopping_desert:
             shopping_relieved += 1
-        if covered and props.get("is_medical_desert") and _number(props.get("d_med"), 9999) <= 1500:
+        is_medical_desert = props.get("is_medical_desert")
+        if is_medical_desert is None:
+            is_medical_desert = _number(props.get("d_med"), 0) >= 1500
+        if covered and is_medical_desert:
             medical_relieved += 1
         if improvement > 0:
             beneficiaries.append({
@@ -66,11 +80,22 @@ def evaluate_route(features, coords, config):
             })
 
     beneficiaries.sort(key=lambda item: item["improvement"], reverse=True)
-    distance_m = route_distance_m(coords)
-    duration_min = distance_m / 1000.0 / speed * 60.0 if speed > 0 else 0.0
-    duration_min += dwell * max(0, len(coords) - 2)
+    if road_metrics:
+        distance_km = float(road_metrics.get("distance_km", 0.0))
+        duration_min = float(road_metrics.get("duration_min", 0.0))
+        routing_source = road_metrics.get("routing_source", "fallback")
+        solver = road_metrics.get("solver", "manual")
+    else:
+        distance_m = sum(route_distance_m(r) for r in route_list)
+        distance_km = round(distance_m / 1000.0, 2)
+        duration_min = distance_m / 1000.0 / speed * 60.0 if speed > 0 else 0.0
+        duration_min += dwell * sum(max(0, len(r) - 2) for r in route_list)
+        duration_min = round(duration_min, 1)
+        routing_source = "fallback"
+        solver = "manual"
+
     estimated_passengers = covered_elderly * ride_rate
-    vehicles = math.ceil(estimated_passengers / capacity) if estimated_passengers > 0 else 0
+    vehicles = max(len(route_list), math.ceil(estimated_passengers / capacity)) if estimated_passengers > 0 else 0
     reduction = max(0.0, before_total - after_total)
 
     return {
@@ -84,9 +109,12 @@ def evaluate_route(features, coords, config):
         "shopping_relieved_meshes": shopping_relieved,
         "medical_relieved_meshes": medical_relieved,
         "covered_mesh_codes": covered_codes,
-        "route_distance_km": round(distance_m / 1000.0, 2),
+        "route_count": len(route_list),
+        "route_distance_km": round(distance_km, 2),
         "route_duration_min": round(duration_min, 1),
         "estimated_passengers": round(estimated_passengers, 1),
         "vehicles_required": vehicles,
+        "routing_source": routing_source,
+        "solver": solver,
         "top_beneficiaries": beneficiaries[:8]
     }

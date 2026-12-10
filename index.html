@@ -372,6 +372,30 @@
     .sim-advice li {
       margin-bottom: 3px;
     }
+    .sim-pin-anchor {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #dc2626;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+    }
+    .sim-pin-route {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #7c3aed;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      cursor: grab;
+    }
 
     /* ===== レスポンシブ対応スタイル ===== */
     
@@ -1015,8 +1039,9 @@
           </div>
         </div>
         <div class="sim-mode-row">
-          <button id="sim-mode-anchor" class="sim-mode-btn active" type="button">拠点を地図で指定</button>
-          <button id="sim-mode-route" class="sim-mode-btn" type="button">ルートを地図で描く</button>
+          <button id="sim-mode-browse" class="sim-mode-btn active" type="button">閲覧のみ</button>
+          <button id="sim-mode-anchor" class="sim-mode-btn" type="button">拠点指定</button>
+          <button id="sim-mode-route" class="sim-mode-btn" type="button">ルート描画</button>
         </div>
         <div class="sim-grid">
           <div class="sim-field">
@@ -1035,13 +1060,23 @@
             <label for="sim-ride-rate">想定乗車率</label>
             <input id="sim-ride-rate" type="number" min="0" max="0.5" step="0.01" value="0.04" />
           </div>
+          <div class="sim-field">
+            <label for="sim-max-vehicles">最大車両数（VRP）</label>
+            <input id="sim-max-vehicles" type="number" min="1" max="5" step="1" value="3" />
+          </div>
+          <div class="sim-field" style="display: flex; align-items: end; padding-bottom: 4px;">
+            <label style="display: flex; align-items: center; gap: 5px; margin: 0; cursor: pointer;">
+              <input id="sim-use-osrm" type="checkbox" checked style="width: auto;" />
+              <span>実道路網(OSRM)</span>
+            </label>
+          </div>
         </div>
         <div class="sim-actions">
           <button id="sim-propose" class="sim-btn primary" type="button">AIルート提案</button>
           <button id="sim-evaluate" class="sim-btn" type="button">ルート評価</button>
           <button id="sim-clear" class="sim-btn" type="button">クリア</button>
         </div>
-        <div id="sim-hint" class="sim-hint">地図をクリックして拠点を2点以上置き、「AIルート提案」を押してください。</div>
+        <div id="sim-hint" class="sim-hint">通常閲覧モードです。AIが自動で拠点を決める場合は「AIルート提案」、地図上で指定する場合は上のモードを切り替えてください。</div>
         <div id="sim-result" class="sim-result" style="display: none;">
           <div class="sim-kpi-grid">
             <div class="sim-kpi">
@@ -1062,7 +1097,12 @@
             </div>
           </div>
           <div class="sim-advice">
-            <div class="sim-advice-title">AI提言 <span id="sim-advice-source" class="badge badge-green"></span></div>
+            <div class="sim-advice-title">
+              AI提言
+              <span id="sim-advice-source" class="badge badge-green"></span>
+              <span id="sim-engine-badge" class="badge badge-blue" style="margin-left: 4px;"></span>
+            </div>
+            <div id="sim-routes-list" style="font-size: 0.68rem; color: #475569; margin-bottom: 6px;"></div>
             <div id="sim-advice-summary" style="margin-bottom: 4px;"></div>
             <ul id="sim-advice-list"></ul>
             <div id="sim-advice-caveats" style="font-size: 0.67rem; color: #64748b; margin-top: 6px;"></div>
@@ -2134,7 +2174,7 @@
     const simRouteLayer = L.layerGroup().addTo(map);
     const simCoverageLayer = L.layerGroup().addTo(map);
     const simAnchorLayer = L.layerGroup().addTo(map);
-    const simState = { mode: 'anchor', anchors: [], route: [], candidates: [], result: null };
+    const simState = { mode: 'browse', anchors: [], waypoints: [], routes: [], stops: [], candidates: [], result: null, areasById: {} };
 
     function simSetStatus(text, ok) {
       const badge = document.getElementById('sim-status');
@@ -2143,22 +2183,36 @@
       badge.className = 'badge ' + (ok ? 'badge-green' : 'badge-red');
     }
 
+    function simDefaultHint(mode) {
+      if (mode === 'anchor') return '地図をクリックして拠点を2点以上置き、「AIルート提案」を押してください。';
+      if (mode === 'route') return '地図をクリックして経由地を順に追加し、「ルート評価」を押してください。';
+      return '通常閲覧モードです。AIが自動で拠点を決める場合は「AIルート提案」、地図上で指定する場合は上のモードを切り替えてください。';
+    }
+
     function simSetMode(mode) {
       simState.mode = mode;
+      document.getElementById('sim-mode-browse').classList.toggle('active', mode === 'browse');
       document.getElementById('sim-mode-anchor').classList.toggle('active', mode === 'anchor');
       document.getElementById('sim-mode-route').classList.toggle('active', mode === 'route');
-      document.getElementById('sim-hint').textContent = mode === 'anchor'
-        ? '地図をクリックして拠点を2点以上置き、「AIルート提案」を押してください。'
-        : '地図をクリックして経由地を順に追加し、「ルート評価」を押してください。';
+      document.getElementById('sim-hint').textContent = simDefaultHint(mode);
     }
 
     function simConstraints() {
       return {
         vehicle_capacity: parseInt(document.getElementById('sim-capacity').value, 10) || 15,
+        max_vehicles: parseInt(document.getElementById('sim-max-vehicles').value, 10) || 3,
         speed_kmh: parseFloat(document.getElementById('sim-speed').value) || 25,
         route_buffer_m: parseInt(document.getElementById('sim-buffer').value, 10) || 400,
-        assumed_daily_ride_rate: parseFloat(document.getElementById('sim-ride-rate').value) || 0.04
+        assumed_daily_ride_rate: parseFloat(document.getElementById('sim-ride-rate').value) || 0.04,
+        use_osrm: document.getElementById('sim-use-osrm').checked
       };
+    }
+
+    function simFocusArea(areaId) {
+      const area = simState.areasById[areaId];
+      if (!area || !Array.isArray(area.bbox) || area.bbox.length !== 4) return;
+      const [minLat, minLon, maxLat, maxLon] = area.bbox;
+      map.fitBounds([[minLat, minLon], [maxLat, maxLon]], { padding: [24, 24] });
     }
 
     function simRender() {
@@ -2190,21 +2244,53 @@
         }).bindPopup(`需要拠点: ${candidate.name}<br>スコア ${candidate.score} / 高齢者 ${candidate.elderly}人`).addTo(simAnchorLayer);
       });
 
-      simState.anchors.forEach((anchor, index) => {
-        const marker = L.circleMarker([anchor.lat, anchor.lon], {
-          radius: 8,
-          fillColor: '#dc2626',
+      simState.routes.forEach((routeItem, idx) => {
+        const coords = routeItem.coords || [];
+        if (coords.length < 2) return;
+        const color = routeItem.color || '#7c3aed';
+        const line = L.polyline(coords.map(point => [point[0], point[1]]), {
+          color: color,
+          weight: 5,
+          opacity: 0.85
+        });
+        const vehicleNo = routeItem.vehicle_id || idx + 1;
+        const stopCount = (routeItem.stops || []).length;
+        const dist = routeItem.distance_km != null ? `${routeItem.distance_km}km` : '-';
+        const dur = routeItem.duration_min != null ? `${routeItem.duration_min}分` : '-';
+        line.bindPopup(`便 ${vehicleNo} (${routeItem.routing_source === 'osrm' ? 'OSRM実道路' : '概算'})<br>停車数: ${stopCount}件 / 距離: ${dist} / 所要: ${dur}`);
+        line.addTo(simRouteLayer);
+      });
+
+      simState.stops.forEach((stop, index) => {
+        L.circleMarker([stop.lat, stop.lon], {
+          radius: 5,
+          fillColor: '#f59e0b',
           color: '#ffffff',
-          weight: 2,
-          fillOpacity: 1,
+          weight: 1.5,
+          fillOpacity: 0.95
+        }).bindPopup(`停留所 ${index + 1}: ${stop.name || '需要拠点'}<br>高齢者 ${stop.elderly || 0}人`).addTo(simAnchorLayer);
+      });
+
+      simState.anchors.forEach((anchor, index) => {
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="sim-pin-anchor">${index + 1}</div>`,
+          iconSize: [18, 18],
+          iconAnchor: [9, 9]
+        });
+        const marker = L.marker([anchor.lat, anchor.lon], {
+          icon: icon,
           draggable: true
         });
-        marker.bindPopup(`拠点${index + 1}: ${anchor.name}<br>右クリックで削除`);
+        marker.bindPopup(`拠点${index + 1}: ${anchor.name}<br>ドラッグで移動 / 右クリックで削除`);
         marker.on('click', event => L.DomEvent.stopPropagation(event));
         marker.on('dragend', event => {
           const latlng = event.target.getLatLng();
           simState.anchors[index].lat = latlng.lat;
           simState.anchors[index].lon = latlng.lng;
+          simState.anchors[index].snapped = false;
+          document.getElementById('sim-hint').textContent = '拠点位置を変更しました。「AIルート提案」で再計算できます。';
+          simRender();
         });
         marker.on('contextmenu', event => {
           L.DomEvent.stopPropagation(event);
@@ -2214,32 +2300,28 @@
         marker.addTo(simAnchorLayer);
       });
 
-      if (simState.route.length > 1) {
-        L.polyline(simState.route.map(point => [point[0], point[1]]), {
-          color: '#7c3aed',
-          weight: 5,
-          opacity: 0.85
-        }).addTo(simRouteLayer);
-      }
-
-      simState.route.forEach((point, index) => {
-        const marker = L.circleMarker([point[0], point[1]], {
-          radius: 5,
-          fillColor: '#7c3aed',
-          color: '#ffffff',
-          weight: 1.5,
-          fillOpacity: 1,
+      simState.waypoints.forEach((point, index) => {
+        const icon = L.divIcon({
+          className: '',
+          html: '<div class="sim-pin-route"></div>',
+          iconSize: [12, 12],
+          iconAnchor: [6, 6]
+        });
+        const marker = L.marker([point[0], point[1]], {
+          icon: icon,
           draggable: true
         });
-        marker.bindPopup(`ルート地点${index + 1}`);
+        marker.bindPopup(`経由地${index + 1}<br>ドラッグで移動 / 右クリックで削除`);
         marker.on('click', event => L.DomEvent.stopPropagation(event));
         marker.on('dragend', event => {
           const latlng = event.target.getLatLng();
-          simState.route[index] = [latlng.lat, latlng.lng];
+          simState.waypoints[index] = [latlng.lat, latlng.lng];
+          document.getElementById('sim-hint').textContent = '経由地を修正しました。「ルート評価」を押して再計算してください。';
+          simRender();
         });
         marker.on('contextmenu', event => {
           L.DomEvent.stopPropagation(event);
-          simState.route.splice(index, 1);
+          simState.waypoints.splice(index, 1);
           simRender();
         });
         marker.addTo(simAnchorLayer);
@@ -2260,11 +2342,51 @@
 
       const source = document.getElementById('sim-advice-source');
       source.textContent = advice.source === 'llm' ? 'LLM生成' : '定型文';
+      const engineBadge = document.getElementById('sim-engine-badge');
+      if (engineBadge) {
+        const solverText = metrics.solver === 'ortools_vrp' ? 'OR-Tools VRP' : (metrics.solver === 'manual' ? '手動ルート' : 'ヒューリスティック');
+        const roadText = metrics.routing_source === 'osrm' ? 'OSRM実道路' : '概算道路';
+        engineBadge.textContent = `${solverText} + ${roadText}`;
+      }
+      const routesListEl = document.getElementById('sim-routes-list');
+      if (routesListEl) {
+        routesListEl.innerHTML = '';
+        if (data.proposal && Array.isArray(data.proposal.routes) && data.proposal.routes.length > 0) {
+          data.proposal.routes.forEach(r => {
+            const row = document.createElement('div');
+            const dot = document.createElement('span');
+            dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:${r.color || '#7c3aed'};margin-right:5px;`;
+            row.appendChild(dot);
+            row.appendChild(document.createTextNode(
+              `便${r.vehicle_id}: ${(r.stops || []).length}停留所 / ${r.distance_km}km / ${r.duration_min}分 (約${r.estimated_passengers}人)`
+            ));
+            routesListEl.appendChild(row);
+          });
+        }
+      }
       document.getElementById('sim-advice-summary').textContent = advice.summary;
 
       const list = document.getElementById('sim-advice-list');
-      list.innerHTML = advice.recommendations.map(item => `<li>${item}</li>`).join('');
-      document.getElementById('sim-advice-caveats').innerHTML = advice.caveats.map(item => `※ ${item}`).join('<br>');
+      list.innerHTML = '';
+      (advice.recommendations || []).forEach(item => {
+        const li = document.createElement('li');
+        li.textContent = item;
+        list.appendChild(li);
+      });
+      const caveatsEl = document.getElementById('sim-advice-caveats');
+      caveatsEl.innerHTML = '';
+      const reliefNotes = [];
+      if (metrics.shopping_relieved_meshes > 0) {
+        reliefNotes.push(`買い物困難メッシュ カバー: ${metrics.shopping_relieved_meshes}件`);
+      }
+      if (metrics.medical_relieved_meshes > 0) {
+        reliefNotes.push(`医療アクセス困難メッシュ カバー: ${metrics.medical_relieved_meshes}件`);
+      }
+      const allNotes = [...reliefNotes, ...(advice.caveats || []).map(item => `※ ${item}`)];
+      allNotes.forEach((line, idx) => {
+        if (idx > 0) caveatsEl.appendChild(document.createElement('br'));
+        caveatsEl.appendChild(document.createTextNode(line));
+      });
 
       simRender();
       showMobileSheet({
@@ -2289,17 +2411,24 @@
     }
 
     async function simPropose() {
+      const areaId = document.getElementById('sim-area').value;
+      simFocusArea(areaId);
       const hint = document.getElementById('sim-hint');
-      hint.textContent = 'AIが需要拠点とルートを計算しています...';
+      hint.textContent = 'OR-Tools VRP と実道路ネットワーク（OSRM）で最適ルートを計算しています...';
       try {
         const data = await simPost('/api/propose-route', {
-          area: document.getElementById('sim-area').value,
+          area: areaId,
           anchors: simState.anchors,
           constraints: simConstraints()
         });
-        simState.route = data.proposal.coords;
+        if (Array.isArray(data.anchors) && data.anchors.length > 0) {
+          simState.anchors = data.anchors;
+        }
+        simState.routes = data.proposal.routes || [{ vehicle_id: 1, color: '#7c3aed', coords: data.proposal.coords, stops: data.proposal.stops }];
+        simState.stops = data.proposal.stops || [];
+        simState.waypoints = [];
         simShowResult(data);
-        hint.textContent = '提案ルートを表示しました。地図上の点をドラッグして修正できます。';
+        hint.textContent = `${simState.routes.length}系統の提案ルートを表示しました。拠点をドラッグして再計算できます。`;
         simSetStatus('API接続OK', true);
       } catch (error) {
         hint.textContent = `提案に失敗しました: ${error.message}`;
@@ -2308,20 +2437,30 @@
     }
 
     async function simEvaluate() {
-      if (simState.route.length < 2) {
-        document.getElementById('sim-hint').textContent = '先に地図上にルートを描いてください。';
+      if (simState.waypoints.length < 2) {
+        document.getElementById('sim-hint').textContent = '「ルート描画」モードで地図上に2点以上の経由地を置いてください。';
         return;
       }
       const hint = document.getElementById('sim-hint');
-      hint.textContent = 'ルートの効果を計算しています...';
+      hint.textContent = '実道路ルートと効果を計算しています...';
       try {
         const data = await simPost('/api/evaluate-route', {
           area: document.getElementById('sim-area').value,
-          route: simState.route.map(point => ({ lat: point[0], lon: point[1] })),
+          route: simState.waypoints.map(point => ({ lat: point[0], lon: point[1] })),
           constraints: simConstraints()
         });
+        simState.routes = [{
+          vehicle_id: 1,
+          color: '#7c3aed',
+          coords: data.route,
+          stops: simState.waypoints.slice(1, -1),
+          distance_km: data.metrics.route_distance_km,
+          duration_min: data.metrics.route_duration_min,
+          routing_source: data.routing_source
+        }];
+        simState.stops = [];
         simShowResult(data);
-        hint.textContent = 'ルート評価が完了しました。';
+        hint.textContent = 'ルート評価が完了しました。経由地ピンをドラッグして再評価できます。';
         simSetStatus('API接続OK', true);
       } catch (error) {
         hint.textContent = `評価に失敗しました: ${error.message}`;
@@ -2331,28 +2470,38 @@
 
     function simClear() {
       simState.anchors = [];
-      simState.route = [];
+      simState.waypoints = [];
+      simState.routes = [];
+      simState.stops = [];
       simState.candidates = [];
       simState.result = null;
       document.getElementById('sim-result').style.display = 'none';
-      document.getElementById('sim-hint').textContent = '地図をクリックして拠点を2点以上置き、「AIルート提案」を押してください。';
+      document.getElementById('sim-hint').textContent = simDefaultHint(simState.mode);
       simRender();
     }
 
     map.on('click', event => {
       if (simState.mode === 'anchor') {
         simState.anchors.push({ lat: event.latlng.lat, lon: event.latlng.lng, name: '指定地点' });
-      } else {
-        simState.route.push([event.latlng.lat, event.latlng.lng]);
+        simRender();
+      } else if (simState.mode === 'route') {
+        simState.waypoints.push([event.latlng.lat, event.latlng.lng]);
+        simState.routes = simState.waypoints.length > 1
+          ? [{ vehicle_id: 1, color: '#7c3aed', coords: simState.waypoints, routing_source: 'draft' }]
+          : [];
+        simRender();
       }
-      simRender();
     });
 
+    document.getElementById('sim-mode-browse').addEventListener('click', () => simSetMode('browse'));
     document.getElementById('sim-mode-anchor').addEventListener('click', () => simSetMode('anchor'));
     document.getElementById('sim-mode-route').addEventListener('click', () => simSetMode('route'));
     document.getElementById('sim-propose').addEventListener('click', simPropose);
     document.getElementById('sim-evaluate').addEventListener('click', simEvaluate);
     document.getElementById('sim-clear').addEventListener('click', simClear);
+    document.getElementById('sim-area').addEventListener('change', event => {
+      simFocusArea(event.target.value);
+    });
 
     const fabSim = document.getElementById('fab-sim');
     if (fabSim) {
@@ -2369,8 +2518,18 @@
         return res.json();
       })
       .then(areas => {
+        simState.areasById = {};
+        areas.forEach(area => {
+          simState.areasById[area.id] = area;
+        });
         const select = document.getElementById('sim-area');
-        select.innerHTML = areas.map(area => `<option value="${area.id}">${area.name}</option>`).join('');
+        select.innerHTML = '';
+        areas.forEach(area => {
+          const opt = document.createElement('option');
+          opt.value = area.id;
+          opt.textContent = area.name;
+          select.appendChild(opt);
+        });
         simSetStatus('API接続OK', true);
       })
       .catch(() => simSetStatus('要サーバー起動', false));
